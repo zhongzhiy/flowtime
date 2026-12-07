@@ -6,7 +6,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | Baseline | `.gitignore`、`AGENT.md`、`plan.md`、`PROGRESS.md` | [x] 已完成 | `1513e27` | 初始基线 |
 | Phase 1 | `Cargo.toml`、`src/cli.rs`、`src/timer/`、`src/lib.rs` | [x] 已完成 | `ed37c1d` | 主 Agent 实现（12 tests + clippy 通过） |
-| Phase 2 | `src/config.rs`、`src/state_file.rs`、`src/storage.rs` | [ ] 进行中 | - | Wave A / subagent-1 |
+| Phase 2 | `src/config.rs`、`src/state_file.rs`、`src/storage.rs` | [x] 已完成 | `d90cddd` | Wave A / subagent-1（24 tests + clippy 通过） |
 | Phase 3 | `src/ipc.rs` | [ ] 进行中 | - | Wave A / subagent-2 |
 | Phase 4 | `src/ui/theme.rs`、`src/ui/mod.rs`、`src/ui/renderer.rs` | [ ] 进行中 | - | Wave A / subagent-3 |
 | Phase 5 | `src/wayland/*`（layer-shell/GNOME/blur/drag） | [ ] 待开始 | - | Wave B / subagent-4 |
