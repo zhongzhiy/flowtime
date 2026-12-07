@@ -26,19 +26,19 @@ use smithay_client_toolkit::{
         WaylandSurface,
     },
     shm::{slot::SlotPool, Shm, ShmHandler},
+    subcompositor::SubcompositorState,
 };
 use wayland_client::{
     backend::ObjectId,
     globals::{registry_queue_init, GlobalList},
     protocol::{
-        wl_callback::{self, WlCallback},
         wl_output::{self, WlOutput},
         wl_pointer::WlPointer,
         wl_seat::WlSeat,
         wl_shm,
         wl_surface::WlSurface,
     },
-    Connection, Dispatch, Proxy, QueueHandle,
+    Connection, Proxy, QueueHandle,
 };
 use wayland_protocols::wp::{
     fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -61,9 +61,7 @@ pub use surface::{
 const DEFAULT_FALLBACK_MONITOR_W: i32 = 1920;
 const DEFAULT_FALLBACK_MONITOR_H: i32 = 1080;
 const INITIAL_POOL_BYTES: usize = 512 * 1024;
-
-#[derive(Debug, Clone, Copy)]
-struct DragFrameBarrier(u64);
+const PARENT_POOL_BYTES: usize = 4096;
 
 /// Initial configuration passed when constructing [`WaylandApp`].
 #[derive(Debug, Clone)]
@@ -122,6 +120,7 @@ pub struct WaylandApp {
     output_state: OutputState,
     layer_shell: Option<LayerShell>,
     xdg_shell: Option<XdgShell>,
+    subcompositor_state: Option<SubcompositorState>,
     viewporter: Option<WpViewporter>,
     fractional_scale_mgr: Option<WpFractionalScaleManagerV1>,
     blur_globals: BlurGlobals,
@@ -129,6 +128,8 @@ pub struct WaylandApp {
     pointers: Vec<(WlSeat, WlPointer)>,
     surface: Option<OverlaySurface>,
     pool: Option<SlotPool>,
+    parent_pool: Option<SlotPool>,
+    parent_buffer_attached: bool,
     renderer: GlassRenderer,
     view: CardViewState,
     drag: DragController,
@@ -139,7 +140,6 @@ pub struct WaylandApp {
     integer_scale: i32,
     fractional_scale_120: Option<u32>,
     frame_pending: bool,
-    drag_barrier_seq: u64,
     last_frame_time: Option<Instant>,
     last_snapshot: Option<TimerSnapshot>,
     last_rendered_snapshot: Option<TimerSnapshot>,
@@ -181,6 +181,12 @@ impl WaylandApp {
             BackendKind::XdgToplevelFallback
         };
 
+        let subcompositor_state = SubcompositorState::bind(
+            compositor_state.wl_compositor().clone(),
+            &globals,
+            &qh,
+        )
+        .ok();
         let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ViewportData).ok();
         let fractional_scale_mgr: Option<WpFractionalScaleManagerV1> =
             globals.bind(&qh, 1..=1, ViewportData).ok();
@@ -211,6 +217,7 @@ impl WaylandApp {
             output_state,
             layer_shell,
             xdg_shell,
+            subcompositor_state,
             viewporter,
             fractional_scale_mgr,
             blur_globals,
@@ -218,6 +225,8 @@ impl WaylandApp {
             pointers: Vec::new(),
             surface: None,
             pool: None,
+            parent_pool: None,
+            parent_buffer_attached: false,
             renderer: GlassRenderer::new(),
             view,
             drag: DragController::new(init.x.unwrap_or(0), init.y.unwrap_or(0)),
@@ -228,7 +237,6 @@ impl WaylandApp {
             integer_scale: 1,
             fractional_scale_120: None,
             frame_pending: false,
-            drag_barrier_seq: 0,
             last_frame_time: None,
             last_snapshot: None,
             last_rendered_snapshot: None,
@@ -373,9 +381,18 @@ impl WaylandApp {
 
         if self.visible && self.backend == BackendKind::WlrLayerShell {
             self.recreate_surface();
-        } else if let Some(surface) = &self.surface {
-            surface.set_margin(cx, cy);
-            surface.wl_surface().commit();
+        } else if let Some(surface) = &mut self.surface {
+            surface.set_card_position(cx, cy);
+            surface.sync_input_region(
+                &self.compositor_state,
+                self.view.ghost,
+                self.drag.is_dragging(),
+                cx,
+                cy,
+                card_w,
+                card_h,
+            );
+            surface.commit_all();
         }
 
         self.events.push(WaylandEvent::PositionChanged {
@@ -467,7 +484,7 @@ impl WaylandApp {
                 corner_r,
                 mode,
             );
-            surface.wl_surface().commit();
+            surface.commit_all();
         }
     }
 
@@ -488,8 +505,17 @@ impl WaylandApp {
         let (mon_w, mon_h) = self.active_monitor_size();
         let (card_w, card_h) = self.logical_card_dims();
         let (cx, cy) = self.drag.clamp_to_bounds(mon_w, mon_h, card_w, card_h);
-        if let Some(surface) = &self.surface {
-            surface.set_margin(cx, cy);
+        if let Some(surface) = &mut self.surface {
+            surface.set_card_position(cx, cy);
+            surface.sync_input_region(
+                &self.compositor_state,
+                self.view.ghost,
+                self.drag.is_dragging(),
+                cx,
+                cy,
+                card_w,
+                card_h,
+            );
         }
 
         if bg_changed {
@@ -509,7 +535,6 @@ impl WaylandApp {
             self.view.hovered = false;
             self.view.hovered_button = None;
             if self.drag.is_dragging() {
-                self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
                 let (mon_w, mon_h) = self.active_monitor_size();
                 let (card_w, card_h) = self.logical_card_dims();
                 let (x, y) = self.drag.end_drag(
@@ -521,7 +546,7 @@ impl WaylandApp {
                     card_h,
                 );
                 if let Some(surface) = &self.surface {
-                    surface.set_margin(x, y);
+                    surface.set_card_position(x, y);
                 }
                 self.events.push(WaylandEvent::PositionChanged {
                     monitor: self.active_monitor_name.clone(),
@@ -530,8 +555,22 @@ impl WaylandApp {
                 });
             }
         }
-        if let Some(surface) = &self.surface {
-            surface.set_ghost(&self.compositor_state, enabled);
+        let (card_x, card_y) = self.drag.pos();
+        let (card_w, card_h) = self.logical_card_dims();
+        if let Some(surface) = &mut self.surface {
+            if surface.is_subsurface_mode() {
+                surface.sync_input_region(
+                    &self.compositor_state,
+                    enabled,
+                    false,
+                    card_x,
+                    card_y,
+                    card_w,
+                    card_h,
+                );
+            } else {
+                surface.set_ghost(&self.compositor_state, enabled);
+            }
             surface.wl_surface().commit();
         }
         self.dirty = true;
@@ -548,7 +587,6 @@ impl WaylandApp {
             self.dirty = true;
         } else {
             if self.drag.is_dragging() {
-                self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
                 let (mon_w, mon_h) = self.active_monitor_size();
                 let (card_w, card_h) = self.logical_card_dims();
                 let _ = self.drag.end_drag(
@@ -561,6 +599,7 @@ impl WaylandApp {
                 );
             }
             self.frame_pending = false;
+            self.parent_buffer_attached = false;
             self.surface = None;
             self.view.hovered = false;
             self.view.hovered_button = None;
@@ -682,9 +721,13 @@ impl WaylandApp {
         let logical_w = metrics.logical_width.round().max(1.0) as i32;
         let logical_h = metrics.logical_height.round().max(1.0) as i32;
         let corner_r = metrics.corner_radius.round().max(0.0) as i32;
+        let (card_x, card_y) = self.drag.pos();
+        let dragging = self.drag.is_dragging();
+        let ghost = self.view.ghost;
 
         if let Some(surface) = self.surface.as_mut() {
             surface.set_logical_size(logical_w, logical_h);
+            surface.set_card_position(card_x, card_y);
             surface.sync_viewport_and_scale(logical_w, logical_h, self.integer_scale);
             surface.sync_blur(
                 &self.compositor_state,
@@ -695,20 +738,30 @@ impl WaylandApp {
                 corner_r,
                 self.appearance.background,
             );
+            surface.sync_input_region(
+                &self.compositor_state,
+                ghost,
+                dragging,
+                card_x,
+                card_y,
+                logical_w,
+                logical_h,
+            );
 
-            let wl_surface = surface.wl_surface();
-            if let Err(err) = buffer.attach_to(wl_surface) {
+            let content_wl = surface.content_wl_surface();
+            if let Err(err) = buffer.attach_to(content_wl) {
                 tracing::warn!("failed to attach SHM buffer: {err}");
                 return false;
             }
-            wl_surface.damage_buffer(0, 0, frame.width as i32, frame.height as i32);
+            content_wl.damage_buffer(0, 0, frame.width as i32, frame.height as i32);
 
             if still_animating && !self.frame_pending {
-                wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
+                let parent_wl = surface.wl_surface();
+                parent_wl.frame(&self.qh, FrameCallbackData(parent_wl.clone()));
                 self.frame_pending = true;
             }
 
-            wl_surface.commit();
+            surface.commit_all();
         }
 
         self.last_rendered_snapshot = Some(snapshot.clone());
@@ -761,6 +814,11 @@ impl WaylandApp {
     }
 
     fn active_monitor_size(&self) -> (i32, i32) {
+        if let Some(surface) = &self.surface {
+            if let Some(sz) = surface.parent_size() {
+                return sz;
+            }
+        }
         if let Some(wl_out) = self.active_output() {
             if let Some(info) = self.output_state.info(&wl_out) {
                 return output_logical_size(&info);
@@ -797,8 +855,7 @@ impl WaylandApp {
         // Drop the previous OverlaySurface first so extension objects & role are destroyed cleanly.
         self.surface = None;
         self.frame_pending = false;
-        self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
-        self.drag.ack_frame_commit();
+        self.parent_buffer_attached = false;
         self.fractional_scale_120 = None;
         self.last_rendered_snapshot = None;
         self.dirty = true;
@@ -828,15 +885,30 @@ impl WaylandApp {
         };
 
         let created = if let Some(layer_shell) = &self.layer_shell {
-            OverlaySurface::create_layer(
-                &self.compositor_state,
-                layer_shell,
-                self.viewporter.as_ref(),
-                self.fractional_scale_mgr.as_ref(),
-                &self.blur_globals,
-                &self.qh,
-                params,
-            )
+            if let (Some(subcompositor), Some(viewporter)) =
+                (&self.subcompositor_state, &self.viewporter)
+            {
+                OverlaySurface::create_layer_subsurface(
+                    &self.compositor_state,
+                    layer_shell,
+                    subcompositor,
+                    viewporter,
+                    self.fractional_scale_mgr.as_ref(),
+                    &self.blur_globals,
+                    &self.qh,
+                    params,
+                )
+            } else {
+                OverlaySurface::create_layer(
+                    &self.compositor_state,
+                    layer_shell,
+                    self.viewporter.as_ref(),
+                    self.fractional_scale_mgr.as_ref(),
+                    &self.blur_globals,
+                    &self.qh,
+                    params,
+                )
+            }
         } else if let Some(xdg_shell) = &self.xdg_shell {
             if !self.fallback_notified {
                 self.fallback_notified = true;
@@ -867,21 +939,49 @@ impl WaylandApp {
             .is_some_and(|s| s.wl_surface() == wl_surface)
     }
 
-    fn commit_drag_motion(&mut self, lx: f64, ly: f64) {
-        let (mon_w, mon_h) = self.active_monitor_size();
-        let (card_w, card_h) = self.logical_card_dims();
-        if let Some((nx, ny)) = self
-            .drag
-            .on_motion(lx, ly, mon_w, mon_h, card_w, card_h)
-        {
-            if let Some(surface) = &self.surface {
-                self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
-                surface.set_margin(nx, ny);
-                let wl_surface = surface.wl_surface();
-                wl_surface.damage_buffer(0, 0, 1, 1);
-                wl_surface.frame(&self.qh, DragFrameBarrier(self.drag_barrier_seq));
-                wl_surface.commit();
+    fn is_content_wl_surface(&self, wl_surface: &WlSurface) -> bool {
+        self.surface
+            .as_ref()
+            .is_some_and(|s| s.content_wl_surface() == wl_surface)
+    }
+
+    fn ensure_parent_transparent_buffer(&mut self, parent_w: i32, parent_h: i32) {
+        let is_sub = self
+            .surface
+            .as_ref()
+            .is_some_and(OverlaySurface::is_subsurface_mode);
+        if !is_sub {
+            return;
+        }
+        if !self.parent_buffer_attached {
+            if self.parent_pool.is_none() {
+                match SlotPool::new(PARENT_POOL_BYTES, &self.shm) {
+                    Ok(pool) => self.parent_pool = Some(pool),
+                    Err(err) => {
+                        tracing::error!("failed to allocate parent SHM SlotPool: {err}");
+                        return;
+                    }
+                }
             }
+            if let Some(pool) = self.parent_pool.as_mut() {
+                if let Ok((buffer, canvas)) =
+                    pool.create_buffer(1, 1, 4, wl_shm::Format::Argb8888)
+                {
+                    if canvas.len() >= 4 {
+                        canvas[..4].copy_from_slice(&[0, 0, 0, 0]);
+                    }
+                    if let Some(surface) = &self.surface {
+                        let parent_wl = surface.wl_surface();
+                        if buffer.attach_to(parent_wl).is_ok() {
+                            parent_wl.damage_buffer(0, 0, 1, 1);
+                            self.parent_buffer_attached = true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(surface) = &self.surface {
+            surface.sync_parent_viewport(parent_w, parent_h);
         }
     }
 }
@@ -902,7 +1002,7 @@ impl CompositorHandler for WaylandApp {
         surface: &WlSurface,
         new_factor: i32,
     ) {
-        if !self.is_active_wl_surface(surface) {
+        if !self.is_content_wl_surface(surface) {
             return;
         }
         let next = new_factor.max(1);
@@ -1006,8 +1106,17 @@ impl OutputHandler for WaylandApp {
                 let (mon_w, mon_h) = output_logical_size(&info);
                 let (card_w, card_h) = self.logical_card_dims();
                 let (cx, cy) = self.drag.clamp_to_bounds(mon_w, mon_h, card_w, card_h);
-                if let Some(surface) = &self.surface {
-                    surface.set_margin(cx, cy);
+                if let Some(surface) = &mut self.surface {
+                    surface.set_card_position(cx, cy);
+                    surface.sync_input_region(
+                        &self.compositor_state,
+                        self.view.ghost,
+                        self.drag.is_dragging(),
+                        cx,
+                        cy,
+                        card_w,
+                        card_h,
+                    );
                 }
                 self.dirty = true;
             }
@@ -1034,7 +1143,7 @@ impl OutputHandler for WaylandApp {
             if self.visible && self.backend == BackendKind::WlrLayerShell {
                 self.recreate_surface();
             } else if let Some(surface) = &self.surface {
-                surface.set_margin(cx, cy);
+                surface.set_card_position(cx, cy);
             }
         }
         self.events.push(WaylandEvent::OutputsChanged);
@@ -1110,14 +1219,25 @@ impl PointerHandler for WaylandApp {
         events: &[PointerEvent],
     ) {
         let metrics = self.metrics();
+        let (card_w, card_h) = self.logical_card_dims();
+        let is_subsurface = self
+            .surface
+            .as_ref()
+            .is_some_and(OverlaySurface::is_subsurface_mode);
         let mut need_immediate_render = false;
-        let mut latest_drag_motion: Option<(f64, f64)> = None;
+        let mut latest_drag_pos: Option<(f64, f64)> = None;
 
         for event in events {
             if !self.is_active_wl_surface(&event.surface) {
                 continue;
             }
-            let (lx, ly) = event.position;
+            let (px, py) = event.position;
+            let (card_x, card_y) = self.drag.pos();
+            let (lx, ly) = if is_subsurface {
+                (px - f64::from(card_x), py - f64::from(card_y))
+            } else {
+                (px, py)
+            };
 
             match event.kind {
                 PointerEventKind::Enter { .. } => {
@@ -1142,7 +1262,12 @@ impl PointerHandler for WaylandApp {
                 }
                 PointerEventKind::Motion { .. } => {
                     if self.drag.is_dragging() {
-                        latest_drag_motion = Some((lx, ly));
+                        let cur = if is_subsurface {
+                            (px, py)
+                        } else {
+                            (f64::from(card_x) + px, f64::from(card_y) + py)
+                        };
+                        latest_drag_pos = Some(cur);
                     } else if !self.view.ghost {
                         let buttons_visible =
                             self.view.hovered || self.view.hover_progress > 0.05;
@@ -1172,19 +1297,42 @@ impl PointerHandler for WaylandApp {
                             self.events.push(WaylandEvent::ButtonClicked(btn));
                         }
                         HitZone::DragArea => {
-                            if let Some(surface) = &self.surface {
-                                if surface.layer_surface().is_some() {
-                                    self.drag.begin_drag(lx, ly);
-                                    latest_drag_motion = None;
-                                } else if let Some(window) = surface.xdg_window() {
-                                    if let Some(seat) = self
-                                        .pointers
-                                        .iter()
-                                        .find(|(_, p)| p == pointer)
-                                        .map(|(s, _)| s)
-                                    {
-                                        window.move_(seat, serial);
+                            let has_layer = self
+                                .surface
+                                .as_ref()
+                                .is_some_and(|s| s.layer_surface().is_some());
+                            if has_layer {
+                                let (cur_x, cur_y) = if is_subsurface {
+                                    (px, py)
+                                } else {
+                                    (f64::from(card_x) + px, f64::from(card_y) + py)
+                                };
+                                self.drag.begin_drag(cur_x, cur_y);
+                                latest_drag_pos = None;
+                                if is_subsurface {
+                                    if let Some(surface) = &mut self.surface {
+                                        surface.sync_input_region(
+                                            &self.compositor_state,
+                                            false,
+                                            true,
+                                            card_x,
+                                            card_y,
+                                            card_w,
+                                            card_h,
+                                        );
+                                        surface.wl_surface().commit();
                                     }
+                                }
+                            } else if let Some(window) =
+                                self.surface.as_ref().and_then(OverlaySurface::xdg_window)
+                            {
+                                if let Some(seat) = self
+                                    .pointers
+                                    .iter()
+                                    .find(|(_, p)| p == pointer)
+                                    .map(|(s, _)| s)
+                                {
+                                    window.move_(seat, serial);
                                 }
                             }
                         }
@@ -1194,11 +1342,8 @@ impl PointerHandler for WaylandApp {
                 PointerEventKind::Release {
                     button: BTN_LEFT, ..
                 } if self.drag.is_dragging() => {
-                    latest_drag_motion = None;
-                    self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
-                    let prev_pos = self.drag.pos();
+                    latest_drag_pos = None;
                     let (mon_w, mon_h) = self.active_monitor_size();
-                    let (card_w, card_h) = self.logical_card_dims();
                     let (x, y) = self.drag.end_drag(
                         self.appearance.snap_to_edge,
                         self.appearance.edge_padding,
@@ -1208,11 +1353,19 @@ impl PointerHandler for WaylandApp {
                         card_h,
                     );
                     self.has_saved_pos = true;
-                    if (x, y) != prev_pos {
-                        if let Some(surface) = &self.surface {
-                            surface.set_margin(x, y);
-                            surface.wl_surface().commit();
-                        }
+                    let ghost = self.view.ghost;
+                    if let Some(surface) = &mut self.surface {
+                        surface.set_card_position(x, y);
+                        surface.sync_input_region(
+                            &self.compositor_state,
+                            ghost,
+                            false,
+                            x,
+                            y,
+                            card_w,
+                            card_h,
+                        );
+                        surface.wl_surface().commit();
                     }
                     self.events.push(WaylandEvent::PositionChanged {
                         monitor: self.active_monitor_name.clone(),
@@ -1225,8 +1378,14 @@ impl PointerHandler for WaylandApp {
             }
         }
 
-        if let Some((lx, ly)) = latest_drag_motion {
-            self.commit_drag_motion(lx, ly);
+        if let Some((cx, cy)) = latest_drag_pos {
+            let (mon_w, mon_h) = self.active_monitor_size();
+            if let Some((nx, ny)) = self.drag.drag_to(cx, cy, mon_w, mon_h, card_w, card_h) {
+                if let Some(surface) = &self.surface {
+                    surface.set_card_position(nx, ny);
+                    surface.wl_surface().commit();
+                }
+            }
         }
 
         if need_immediate_render {
@@ -1242,8 +1401,7 @@ impl LayerShellHandler for WaylandApp {
         if self.is_active_wl_surface(layer.wl_surface()) {
             self.surface = None;
             self.frame_pending = false;
-            self.drag_barrier_seq = self.drag_barrier_seq.wrapping_add(1);
-            self.drag.ack_frame_commit();
+            self.parent_buffer_attached = false;
             self.events.push(WaylandEvent::SurfaceClosed);
         }
     }
@@ -1256,10 +1414,63 @@ impl LayerShellHandler for WaylandApp {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
-        let mut should_render = false;
-        let (card_w, card_h) = self.logical_card_dims();
-        if let Some(surface) = self.surface.as_mut() {
-            if surface.wl_surface() == layer.wl_surface() {
+        if !self.is_active_wl_surface(layer.wl_surface()) {
+            return;
+        }
+        let is_subsurface = self
+            .surface
+            .as_ref()
+            .is_some_and(OverlaySurface::is_subsurface_mode);
+
+        if is_subsurface {
+            let fallback_size = self.active_monitor_size();
+            let parent_w = if configure.new_size.0 > 0 {
+                configure.new_size.0 as i32
+            } else {
+                fallback_size.0
+            };
+            let parent_h = if configure.new_size.1 > 0 {
+                configure.new_size.1 as i32
+            } else {
+                fallback_size.1
+            };
+            let (card_w, card_h) = self.logical_card_dims();
+            let (cx, cy) = self.drag.clamp_to_bounds(parent_w, parent_h, card_w, card_h);
+            let ghost = self.view.ghost;
+            let dragging = self.drag.is_dragging();
+
+            let mut was_configured = false;
+            if let Some(surface) = self.surface.as_mut() {
+                was_configured = surface.configured;
+                surface.configured = true;
+                surface.set_parent_size(parent_w, parent_h);
+                surface.set_card_position(cx, cy);
+                surface.sync_input_region(
+                    &self.compositor_state,
+                    ghost,
+                    dragging,
+                    cx,
+                    cy,
+                    card_w,
+                    card_h,
+                );
+            }
+            self.ensure_parent_transparent_buffer(parent_w, parent_h);
+
+            if !was_configured {
+                self.dirty = true;
+                if let Some(snap) = self.last_snapshot.clone() {
+                    self.render_with(&snap, true);
+                } else if let Some(surface) = &self.surface {
+                    surface.commit_all();
+                }
+            } else if let Some(surface) = &self.surface {
+                surface.commit_all();
+            }
+        } else {
+            let mut should_render = false;
+            let (card_w, card_h) = self.logical_card_dims();
+            if let Some(surface) = self.surface.as_mut() {
                 let was_configured = surface.configured;
                 surface.configured = true;
                 let size_changed = configure.new_size.0 != card_w.max(1) as u32
@@ -1269,10 +1480,10 @@ impl LayerShellHandler for WaylandApp {
                     should_render = true;
                 }
             }
-        }
-        if should_render {
-            if let Some(snap) = self.last_snapshot.clone() {
-                self.render_with(&snap, true);
+            if should_render {
+                if let Some(snap) = self.last_snapshot.clone() {
+                    self.render_with(&snap, true);
+                }
             }
         }
     }
@@ -1322,7 +1533,7 @@ impl FractionalScaleHandler for WaylandApp {
         let matches_active = self
             .surface
             .as_ref()
-            .is_some_and(|s| s.wl_surface().id() == surface_id);
+            .is_some_and(|s| s.content_wl_surface().id() == surface_id);
         if !matches_active {
             return;
         }
@@ -1333,21 +1544,6 @@ impl FractionalScaleHandler for WaylandApp {
             if let Some(snap) = self.last_snapshot.clone() {
                 self.render_with(&snap, false);
             }
-        }
-    }
-}
-
-impl Dispatch<WlCallback, DragFrameBarrier> for WaylandApp {
-    fn event(
-        state: &mut Self,
-        _proxy: &WlCallback,
-        event: wl_callback::Event,
-        data: &DragFrameBarrier,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-    ) {
-        if matches!(event, wl_callback::Event::Done { .. }) && data.0 == state.drag_barrier_seq {
-            state.drag.ack_frame_commit();
         }
     }
 }
