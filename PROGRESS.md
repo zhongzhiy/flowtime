@@ -1,0 +1,18 @@
+# Flowtime 开发进度追踪
+
+> 工程约束见 [AGENT.md](./AGENT.md)，详细设计见 [plan.md](./plan.md)。
+
+| Phase | 模块与内容 | 状态 | Commit SHA | 备注 |
+| :--- | :--- | :--- | :--- | :--- |
+| Baseline | `.gitignore`、`AGENT.md`、`plan.md`、`PROGRESS.md` | [ ] 进行中 | - | 初始基线 |
+| Phase 1 | `Cargo.toml`、`src/cli.rs`、`src/timer/`、`src/lib.rs` | [ ] 待开始 | - | 主 Agent 实现 |
+| Phase 2 | `src/config.rs`、`src/state_file.rs`、`src/storage.rs` | [ ] 待开始 | - | Wave A / subagent-1 |
+| Phase 3 | `src/ipc.rs` | [ ] 待开始 | - | Wave A / subagent-2 |
+| Phase 4 | `src/ui/theme.rs`、`src/ui/mod.rs`、`src/ui/renderer.rs` | [ ] 待开始 | - | Wave A / subagent-3 |
+| Phase 5 | `src/wayland/*`（layer-shell/GNOME/blur/drag） | [ ] 待开始 | - | Wave B / subagent-4 |
+| Phase 6 | `src/tray.rs`、`src/alerts.rs` | [ ] 待开始 | - | Wave B / subagent-5 |
+| Phase 7 | `src/main.rs`、`flowtime doctor`、`README.md`、Hyprland 实测 | [ ] 待开始 | - | 主 Agent 总装与验收 |
+
+## 阻塞点与记录
+
+- 暂无阻塞。
