@@ -10,7 +10,7 @@
 | Phase 3 | `src/ipc.rs` | [x] 已完成 | `565e439` | Wave A / subagent-2（31 tests + clippy 通过） |
 | Phase 4 | `src/ui/theme.rs`、`src/ui/mod.rs`、`src/ui/renderer.rs` | [x] 已完成 | `d597ac3` | Wave A / subagent-3（40 tests + clippy 通过） |
 | Phase 5 | `src/wayland/*`（layer-shell/GNOME/blur/drag） | [ ] 进行中 | - | Wave B / subagent-4 |
-| Phase 6 | `src/tray.rs`、`src/alerts.rs` | [ ] 进行中 | - | Wave B / subagent-5 |
+| Phase 6 | `src/tray.rs`、`src/alerts.rs` | [x] 已完成 | `f5eb609` | Wave B / subagent-5（46 tests + clippy 通过） |
 | Phase 7 | `src/main.rs`、`flowtime doctor`、`README.md`、Hyprland 实测 | [ ] 待开始 | - | 主 Agent 总装与验收 |
 
 ## 阻塞点与记录
