@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::cli::{BackgroundMode, TextEffect, ThemeName};
+use crate::cli::{BackgroundMode, FontPreset, TextEffect, ThemeName};
 use crate::config::Config;
 
 fn default_scale() -> f32 {
@@ -33,6 +33,8 @@ pub struct UiState {
     pub theme: ThemeName,
     #[serde(default)]
     pub effect: TextEffect,
+    #[serde(default)]
+    pub font: FontPreset,
     pub opacity: f32,
     #[serde(default = "default_scale")]
     pub scale: f32,
@@ -49,6 +51,7 @@ impl UiState {
             background: clamped.appearance.background,
             theme: clamped.appearance.theme,
             effect: clamped.appearance.effect,
+            font: clamped.appearance.font,
             opacity: clamped.appearance.opacity,
             scale: clamped.appearance.scale,
         }
@@ -151,8 +154,10 @@ mod tests {
         let loaded = UiState::load_or_default_at(&state_path, &cfg);
         assert_eq!(loaded, UiState::from_config(&cfg));
         assert_eq!(loaded.monitor_name, None);
-        assert_eq!(loaded.theme, ThemeName::Obsidian);
-        assert_eq!(loaded.background, BackgroundMode::Blur);
+        assert_eq!(loaded.theme, ThemeName::Catime);
+        assert_eq!(loaded.background, BackgroundMode::Transparent);
+        assert_eq!(loaded.effect, TextEffect::Clean);
+        assert_eq!(loaded.font, FontPreset::Wallpoet);
     }
 
     #[test]
@@ -179,6 +184,7 @@ mod tests {
             background: BackgroundMode::Transparent,
             theme: ThemeName::Nord,
             effect: TextEffect::Neon,
+            font: FontPreset::Silkscreen,
             opacity: 0.85,
             scale: 1.15,
         };

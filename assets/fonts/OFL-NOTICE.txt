@@ -1,0 +1,13 @@
+Bundled Display Fonts Notice
+============================
+
+The TrueType fonts in this directory are distributed under the SIL Open Font
+License 1.1 (OFL-1.1) from the Google Fonts repository (google/fonts):
+
+- Wallpoet-Regular.ttf
+- Silkscreen-Regular.ttf
+- Jacquard12-Regular.ttf
+- ChakraPetch-SemiBold.ttf
+- InstrumentSerif-Regular.ttf
+
+Each font retains its original SIL OFL 1.1 copyright and license terms.

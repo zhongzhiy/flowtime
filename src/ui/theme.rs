@@ -1,6 +1,6 @@
 use crate::cli::ThemeName;
 
-/// 8-bit sRGBA color helper for glass UI rendering and text styling.
+/// 8-bit sRGBA color helper for typography and surface rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgba {
     pub r: u8,
@@ -42,7 +42,7 @@ impl Rgba {
         Self { a, ..self }
     }
 
-    /// Blends this color toward white by `amount` (`0.0..=1.0`) for subtle top sheen.
+    /// Blends this color toward white by `amount` (`0.0..=1.0`).
     pub fn lighten(self, amount: f32) -> Self {
         let t = amount.clamp(0.0, 1.0);
         let mix = |c: u8| -> u8 {
@@ -81,147 +81,176 @@ impl From<Rgba> for cosmic_text::Color {
     }
 }
 
-/// Complete glass card color palette for a theme.
+/// Linearly interpolates between two [`Rgba`] colors at factor `t` (`0.0..=1.0`).
+pub fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        (f32::from(x) + (f32::from(y) - f32::from(x)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba::new(
+        mix(a.r, b.r),
+        mix(a.g, b.g),
+        mix(a.b, b.b),
+        mix(a.a, b.a),
+    )
+}
+
+/// Samples a multi-stop color gradient cleanly across `t` (`0.0..=1.0`).
+pub fn sample_gradient(stops: &[Rgba], t: f32) -> Rgba {
+    match stops.len() {
+        0 => Rgba::rgb(255, 255, 255),
+        1 => stops[0],
+        len => {
+            let clamped = t.clamp(0.0, 1.0);
+            let scaled = clamped * (len - 1) as f32;
+            let idx = (scaled.floor() as usize).min(len - 2);
+            let local_t = scaled - idx as f32;
+            lerp_rgba(stops[idx], stops[idx + 1], local_t)
+        }
+    }
+}
+
+/// Catime-inspired color palette using horizontal gradient stops & quiet matte surfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemePalette {
-    pub bg_top: Rgba,
-    pub bg_bottom: Rgba,
-    pub text_primary: Rgba,
-    pub text_secondary: Rgba,
-    pub accent_focus: Rgba,
-    pub accent_break: Rgba,
-    pub accent_pulse: Rgba,
-    pub glow_color: Rgba,
-    pub track_bg: Rgba,
+    pub bg_surface: Rgba,
+    pub focus_stops: &'static [Rgba],
+    pub break_stops: &'static [Rgba],
+    pub text_tag: Rgba,
     pub button_bg: Rgba,
     pub button_hover_bg: Rgba,
     pub icon_color: Rgba,
     pub shadow_text: Rgba,
+    pub glow_color: Rgba,
 }
+
+const CATIME_FOCUS: &[Rgba] = &[Rgba::from_hex(0x648CFF), Rgba::from_hex(0x64DC78)];
+const CATIME_BREAK: &[Rgba] = &[Rgba::from_hex(0x89F7FE), Rgba::from_hex(0x66A6FF)];
+
+const OBSIDIAN_FOCUS: &[Rgba] = &[Rgba::from_hex(0xFFFFFF)];
+const OBSIDIAN_BREAK: &[Rgba] = &[Rgba::from_hex(0xD4D4D8)];
+
+const FROST_FOCUS: &[Rgba] = &[Rgba::from_hex(0x18181B)];
+const FROST_BREAK: &[Rgba] = &[Rgba::from_hex(0x3F3F46)];
+
+const SAKURA_FOCUS: &[Rgba] = &[Rgba::from_hex(0xFF9A9E), Rgba::from_hex(0xFECFEF)];
+const SAKURA_BREAK: &[Rgba] = &[Rgba::from_hex(0xA8EDEA), Rgba::from_hex(0xFED6E3)];
+
+const SUNSET_FOCUS: &[Rgba] = &[
+    Rgba::from_hex(0xF6D365),
+    Rgba::from_hex(0xFDA085),
+    Rgba::from_hex(0xFF5E62),
+];
+const SUNSET_BREAK: &[Rgba] = &[Rgba::from_hex(0xFF9A56), Rgba::from_hex(0x56CCBA)];
+
+const AURORA_FOCUS: &[Rgba] = &[
+    Rgba::from_hex(0xFFA745),
+    Rgba::from_hex(0xFE869F),
+    Rgba::from_hex(0xEF7AC8),
+    Rgba::from_hex(0xA083ED),
+    Rgba::from_hex(0x43AEFF),
+];
+const AURORA_BREAK: &[Rgba] = &[Rgba::from_hex(0x00C9FF), Rgba::from_hex(0x92FE9D)];
+
+const CATPPUCCIN_FOCUS: &[Rgba] = &[Rgba::from_hex(0xB4BEFE), Rgba::from_hex(0xF5C2E7)];
+const CATPPUCCIN_BREAK: &[Rgba] = &[Rgba::from_hex(0xA6E3A1), Rgba::from_hex(0x94E2D5)];
+
+const NORD_FOCUS: &[Rgba] = &[Rgba::from_hex(0x88C0D0), Rgba::from_hex(0xECEFF4)];
+const NORD_BREAK: &[Rgba] = &[Rgba::from_hex(0xA3BE8C), Rgba::from_hex(0x8FBCBB)];
 
 /// Returns the built-in color palette for the requested [`ThemeName`].
 pub fn palette_for(theme: ThemeName) -> ThemePalette {
     match theme {
-        ThemeName::Obsidian => {
-            let base = Rgba::from_hex(0x12141A);
-            let text_primary = Rgba::from_hex(0xF4F6FB);
-            let accent_focus = Rgba::from_hex(0x5EEAD4);
-            ThemePalette {
-                bg_top: base.lighten(0.05),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(196),
-                accent_focus,
-                accent_break: Rgba::from_hex(0x7DD3FC),
-                accent_pulse: Rgba::from_hex(0xFB7185),
-                glow_color: accent_focus,
-                track_bg: Rgba::new(255, 255, 255, 34),
-                button_bg: Rgba::new(255, 255, 255, 28),
-                button_hover_bg: Rgba::new(255, 255, 255, 64),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(0, 0, 0, 128),
-            }
-        }
-        ThemeName::Frost => {
-            let base = Rgba::from_hex(0xF5F7FA);
-            let text_primary = Rgba::from_hex(0x1E2430);
-            let accent_focus = Rgba::from_hex(0x2563EB);
-            ThemePalette {
-                bg_top: base.lighten(0.04),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(186),
-                accent_focus,
-                accent_break: Rgba::from_hex(0x059669),
-                accent_pulse: Rgba::from_hex(0xEA580C),
-                glow_color: Rgba::from_hex(0x60A5FA),
-                track_bg: Rgba::new(30, 36, 48, 30),
-                button_bg: Rgba::new(30, 36, 48, 22),
-                button_hover_bg: Rgba::new(30, 36, 48, 52),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(255, 255, 255, 118),
-            }
-        }
-        ThemeName::Catppuccin => {
-            let base = Rgba::from_hex(0x1E1E2E);
-            let text_primary = Rgba::from_hex(0xCDD6F4);
-            let accent_focus = Rgba::from_hex(0xB4BEFE);
-            ThemePalette {
-                bg_top: base.lighten(0.05),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(194),
-                accent_focus,
-                accent_break: Rgba::from_hex(0xA6E3A1),
-                accent_pulse: Rgba::from_hex(0xFAB387),
-                glow_color: Rgba::from_hex(0xCBA6F7),
-                track_bg: Rgba::new(205, 214, 244, 34),
-                button_bg: Rgba::new(205, 214, 244, 28),
-                button_hover_bg: Rgba::new(205, 214, 244, 60),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(8, 8, 16, 132),
-            }
-        }
-        ThemeName::Nord => {
-            let base = Rgba::from_hex(0x2E3440);
-            let text_primary = Rgba::from_hex(0xECEFF4);
-            let accent_focus = Rgba::from_hex(0x88C0D0);
-            ThemePalette {
-                bg_top: base.lighten(0.05),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(194),
-                accent_focus,
-                accent_break: Rgba::from_hex(0xA3BE8C),
-                accent_pulse: Rgba::from_hex(0xEBCB8B),
-                glow_color: Rgba::from_hex(0x81A1C1),
-                track_bg: Rgba::new(236, 239, 244, 34),
-                button_bg: Rgba::new(236, 239, 244, 28),
-                button_hover_bg: Rgba::new(236, 239, 244, 60),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(10, 14, 20, 128),
-            }
-        }
-        ThemeName::Sakura => {
-            let base = Rgba::from_hex(0x1E131B);
-            let text_primary = Rgba::from_hex(0xFFF0F6);
-            let accent_focus = Rgba::from_hex(0xFF7EB6);
-            ThemePalette {
-                bg_top: base.lighten(0.06),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(198),
-                accent_focus,
-                accent_break: Rgba::from_hex(0xF9A8D4),
-                accent_pulse: Rgba::from_hex(0xFDA4AF),
-                glow_color: accent_focus,
-                track_bg: Rgba::new(255, 240, 246, 36),
-                button_bg: Rgba::new(255, 190, 220, 30),
-                button_hover_bg: Rgba::new(255, 190, 220, 68),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(20, 6, 16, 136),
-            }
-        }
-        ThemeName::Aurora => {
-            let base = Rgba::from_hex(0x101724);
-            let text_primary = Rgba::from_hex(0xF0FDFF);
-            let accent_focus = Rgba::from_hex(0x67E8F9);
-            ThemePalette {
-                bg_top: base.lighten(0.05),
-                bg_bottom: base,
-                text_primary,
-                text_secondary: text_primary.with_alpha(198),
-                accent_focus,
-                accent_break: Rgba::from_hex(0xC084FC),
-                accent_pulse: Rgba::from_hex(0xF472B6),
-                glow_color: Rgba::from_hex(0x38BDF8),
-                track_bg: Rgba::new(240, 253, 255, 34),
-                button_bg: Rgba::new(103, 232, 249, 28),
-                button_hover_bg: Rgba::new(103, 232, 249, 64),
-                icon_color: text_primary,
-                shadow_text: Rgba::new(4, 10, 20, 136),
-            }
-        }
+        ThemeName::Catime => ThemePalette {
+            bg_surface: Rgba::from_hex(0x16171B),
+            focus_stops: CATIME_FOCUS,
+            break_stops: CATIME_BREAK,
+            text_tag: Rgba::new(238, 242, 255, 196),
+            button_bg: Rgba::new(255, 255, 255, 24),
+            button_hover_bg: Rgba::new(255, 255, 255, 58),
+            icon_color: Rgba::from_hex(0xF4F4F5),
+            shadow_text: Rgba::new(0, 0, 0, 140),
+            glow_color: Rgba::from_hex(0x648CFF),
+        },
+        ThemeName::Obsidian => ThemePalette {
+            bg_surface: Rgba::from_hex(0x141416),
+            focus_stops: OBSIDIAN_FOCUS,
+            break_stops: OBSIDIAN_BREAK,
+            text_tag: Rgba::new(244, 244, 245, 186),
+            button_bg: Rgba::new(255, 255, 255, 24),
+            button_hover_bg: Rgba::new(255, 255, 255, 58),
+            icon_color: Rgba::from_hex(0xFFFFFF),
+            shadow_text: Rgba::new(0, 0, 0, 140),
+            glow_color: Rgba::from_hex(0xE4E4E7),
+        },
+        ThemeName::Frost => ThemePalette {
+            bg_surface: Rgba::from_hex(0xF4F4F6),
+            focus_stops: FROST_FOCUS,
+            break_stops: FROST_BREAK,
+            text_tag: Rgba::new(24, 24, 27, 178),
+            button_bg: Rgba::new(24, 24, 27, 22),
+            button_hover_bg: Rgba::new(24, 24, 27, 52),
+            icon_color: Rgba::from_hex(0x18181B),
+            shadow_text: Rgba::new(255, 255, 255, 96),
+            glow_color: Rgba::from_hex(0x52525B),
+        },
+        ThemeName::Sakura => ThemePalette {
+            bg_surface: Rgba::from_hex(0x1C1519),
+            focus_stops: SAKURA_FOCUS,
+            break_stops: SAKURA_BREAK,
+            text_tag: Rgba::new(255, 232, 240, 196),
+            button_bg: Rgba::new(255, 255, 255, 24),
+            button_hover_bg: Rgba::new(255, 255, 255, 58),
+            icon_color: Rgba::from_hex(0xFFF1F5),
+            shadow_text: Rgba::new(16, 6, 12, 140),
+            glow_color: Rgba::from_hex(0xFF9A9E),
+        },
+        ThemeName::Sunset => ThemePalette {
+            bg_surface: Rgba::from_hex(0x1B1514),
+            focus_stops: SUNSET_FOCUS,
+            break_stops: SUNSET_BREAK,
+            text_tag: Rgba::new(255, 240, 230, 196),
+            button_bg: Rgba::new(255, 255, 255, 24),
+            button_hover_bg: Rgba::new(255, 255, 255, 58),
+            icon_color: Rgba::from_hex(0xFFF7ED),
+            shadow_text: Rgba::new(16, 8, 6, 140),
+            glow_color: Rgba::from_hex(0xFDA085),
+        },
+        ThemeName::Aurora => ThemePalette {
+            bg_surface: Rgba::from_hex(0x15161C),
+            focus_stops: AURORA_FOCUS,
+            break_stops: AURORA_BREAK,
+            text_tag: Rgba::new(244, 244, 255, 196),
+            button_bg: Rgba::new(255, 255, 255, 24),
+            button_hover_bg: Rgba::new(255, 255, 255, 58),
+            icon_color: Rgba::from_hex(0xF8FAFC),
+            shadow_text: Rgba::new(6, 6, 14, 140),
+            glow_color: Rgba::from_hex(0xEF7AC8),
+        },
+        ThemeName::Catppuccin => ThemePalette {
+            bg_surface: Rgba::from_hex(0x1E1E2E),
+            focus_stops: CATPPUCCIN_FOCUS,
+            break_stops: CATPPUCCIN_BREAK,
+            text_tag: Rgba::new(205, 214, 244, 196),
+            button_bg: Rgba::new(205, 214, 244, 24),
+            button_hover_bg: Rgba::new(205, 214, 244, 56),
+            icon_color: Rgba::from_hex(0xCDD6F4),
+            shadow_text: Rgba::new(8, 8, 16, 140),
+            glow_color: Rgba::from_hex(0xB4BEFE),
+        },
+        ThemeName::Nord => ThemePalette {
+            bg_surface: Rgba::from_hex(0x2E3440),
+            focus_stops: NORD_FOCUS,
+            break_stops: NORD_BREAK,
+            text_tag: Rgba::new(236, 239, 244, 196),
+            button_bg: Rgba::new(236, 239, 244, 24),
+            button_hover_bg: Rgba::new(236, 239, 244, 56),
+            icon_color: Rgba::from_hex(0xECEFF4),
+            shadow_text: Rgba::new(10, 14, 20, 140),
+            glow_color: Rgba::from_hex(0x88C0D0),
+        },
     }
 }
 
@@ -230,44 +259,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn palettes_match_exact_theme_hex_values() {
+    fn palettes_match_catime_hex_values() {
+        let catime = palette_for(ThemeName::Catime);
+        assert_eq!(catime.bg_surface, Rgba::from_hex(0x16171B));
+        assert_eq!(
+            catime.focus_stops,
+            &[Rgba::from_hex(0x648CFF), Rgba::from_hex(0x64DC78)]
+        );
+        assert_eq!(
+            catime.break_stops,
+            &[Rgba::from_hex(0x89F7FE), Rgba::from_hex(0x66A6FF)]
+        );
+
         let obs = palette_for(ThemeName::Obsidian);
-        assert_eq!(obs.bg_bottom, Rgba::from_hex(0x12141A));
-        assert_eq!(obs.text_primary, Rgba::from_hex(0xF4F6FB));
-        assert_eq!(obs.accent_focus, Rgba::from_hex(0x5EEAD4));
-        assert_eq!(obs.accent_break, Rgba::from_hex(0x7DD3FC));
-        assert_eq!(obs.accent_pulse, Rgba::from_hex(0xFB7185));
+        assert_eq!(obs.bg_surface, Rgba::from_hex(0x141416));
+        assert_eq!(obs.focus_stops, &[Rgba::from_hex(0xFFFFFF)]);
 
         let frost = palette_for(ThemeName::Frost);
-        assert_eq!(frost.bg_bottom, Rgba::from_hex(0xF5F7FA));
-        assert_eq!(frost.text_primary, Rgba::from_hex(0x1E2430));
-        assert_eq!(frost.accent_focus, Rgba::from_hex(0x2563EB));
-        assert_eq!(frost.accent_break, Rgba::from_hex(0x059669));
-        assert_eq!(frost.accent_pulse, Rgba::from_hex(0xEA580C));
-
-        let cat = palette_for(ThemeName::Catppuccin);
-        assert_eq!(cat.bg_bottom, Rgba::from_hex(0x1E1E2E));
-        assert_eq!(cat.text_primary, Rgba::from_hex(0xCDD6F4));
-        assert_eq!(cat.accent_focus, Rgba::from_hex(0xB4BEFE));
-        assert_eq!(cat.accent_break, Rgba::from_hex(0xA6E3A1));
-        assert_eq!(cat.accent_pulse, Rgba::from_hex(0xFAB387));
-
-        let nord = palette_for(ThemeName::Nord);
-        assert_eq!(nord.bg_bottom, Rgba::from_hex(0x2E3440));
-        assert_eq!(nord.text_primary, Rgba::from_hex(0xECEFF4));
-        assert_eq!(nord.accent_focus, Rgba::from_hex(0x88C0D0));
-        assert_eq!(nord.accent_break, Rgba::from_hex(0xA3BE8C));
-        assert_eq!(nord.accent_pulse, Rgba::from_hex(0xEBCB8B));
+        assert_eq!(frost.bg_surface, Rgba::from_hex(0xF4F4F6));
+        assert_eq!(frost.focus_stops, &[Rgba::from_hex(0x18181B)]);
+        assert_eq!(frost.shadow_text, Rgba::new(255, 255, 255, 96));
 
         let sakura = palette_for(ThemeName::Sakura);
-        assert_eq!(sakura.bg_bottom, Rgba::from_hex(0x1E131B));
-        assert_eq!(sakura.text_primary, Rgba::from_hex(0xFFF0F6));
-        assert_eq!(sakura.accent_focus, Rgba::from_hex(0xFF7EB6));
+        assert_eq!(
+            sakura.focus_stops,
+            &[Rgba::from_hex(0xFF9A9E), Rgba::from_hex(0xFECFEF)]
+        );
+
+        let sunset = palette_for(ThemeName::Sunset);
+        assert_eq!(sunset.focus_stops.len(), 3);
+        assert_eq!(sunset.focus_stops[0], Rgba::from_hex(0xF6D365));
 
         let aurora = palette_for(ThemeName::Aurora);
-        assert_eq!(aurora.bg_bottom, Rgba::from_hex(0x101724));
-        assert_eq!(aurora.text_primary, Rgba::from_hex(0xF0FDFF));
-        assert_eq!(aurora.accent_focus, Rgba::from_hex(0x67E8F9));
+        assert_eq!(aurora.focus_stops.len(), 5);
+        assert_eq!(aurora.focus_stops[0], Rgba::from_hex(0xFFA745));
+        assert_eq!(aurora.focus_stops[4], Rgba::from_hex(0x43AEFF));
+
+        let cat = palette_for(ThemeName::Catppuccin);
+        assert_eq!(cat.bg_surface, Rgba::from_hex(0x1E1E2E));
+
+        let nord = palette_for(ThemeName::Nord);
+        assert_eq!(nord.bg_surface, Rgba::from_hex(0x2E3440));
+    }
+
+    #[test]
+    fn sample_gradient_handles_one_two_and_five_stops() {
+        let one = [Rgba::from_hex(0xFFFFFF)];
+        assert_eq!(sample_gradient(&one, 0.5), Rgba::from_hex(0xFFFFFF));
+
+        let two = [Rgba::from_hex(0x000000), Rgba::from_hex(0xFFFFFF)];
+        assert_eq!(sample_gradient(&two, 0.0), Rgba::from_hex(0x000000));
+        assert_eq!(sample_gradient(&two, 1.0), Rgba::from_hex(0xFFFFFF));
+        let mid = sample_gradient(&two, 0.5);
+        assert!((127..=128).contains(&mid.r));
+
+        assert_eq!(sample_gradient(AURORA_FOCUS, 0.0), AURORA_FOCUS[0]);
+        assert_eq!(sample_gradient(AURORA_FOCUS, 0.5), AURORA_FOCUS[2]);
+        assert_eq!(sample_gradient(AURORA_FOCUS, 1.0), AURORA_FOCUS[4]);
     }
 
     #[test]

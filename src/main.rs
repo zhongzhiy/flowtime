@@ -12,7 +12,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
 use flowtime::alerts::AlertService;
-use flowtime::cli::{BgArg, Cli, Command, ExportFormat, TextEffect, ThemeName, ToggleArg};
+use flowtime::cli::{BgArg, Cli, Command, ExportFormat, FontPreset, TextEffect, ThemeName, ToggleArg};
 use flowtime::config::{spawn_config_watcher, AppPaths, Config, ConfigWatcherHandle};
 use flowtime::ipc::{IpcClient, IpcError, IpcRequest, IpcResponse, IpcServer, StatusSnapshot};
 use flowtime::state_file::UiState;
@@ -200,6 +200,7 @@ fn run_client_command(paths: &AppPaths, cmd: Command) -> Result<()> {
         }
         Command::Theme { name } => (IpcRequest::SetTheme { theme: name }, true, false),
         Command::Effect { name } => (IpcRequest::SetEffect { effect: name }, true, false),
+        Command::Font { name } => (IpcRequest::SetFont { font: name }, true, false),
         Command::Opacity { value } => (IpcRequest::SetOpacity { value }, true, false),
         Command::Monitor { target } => {
             if target.eq_ignore_ascii_case("list") {
@@ -237,9 +238,10 @@ fn run_client_command(paths: &AppPaths, cmd: Command) -> Result<()> {
                         },
                         visible: false,
                         ghost: false,
-                        background: flowtime::cli::BackgroundMode::Blur,
-                        theme: ThemeName::Obsidian,
-                        effect: TextEffect::Glow,
+                        background: flowtime::cli::BackgroundMode::Transparent,
+                        theme: ThemeName::Catime,
+                        effect: TextEffect::Clean,
+                        font: FontPreset::Wallpoet,
                         opacity: 0.72,
                         monitor: None,
                         compositor_backend: "not-running".to_string(),
@@ -296,7 +298,7 @@ fn print_ipc_response(resp: IpcResponse, json_output: bool) -> Result<()> {
                 };
                 let tag_str = status.timer.tag.as_deref().unwrap_or("-");
                 println!(
-                    "{} [{} / {}] {} | tag: {} | visible: {} | ghost: {} | bg: {:?} | theme: {:?} | effect: {:?} | monitor: {} ({})",
+                    "{} [{} / {}] {} | tag: {} | visible: {} | ghost: {} | bg: {:?} | theme: {:?} | effect: {:?} | font: {:?} | monitor: {} ({})",
                     status.timer.mode_name,
                     state_str,
                     phase_str,
@@ -307,6 +309,7 @@ fn print_ipc_response(resp: IpcResponse, json_output: bool) -> Result<()> {
                     status.background,
                     status.theme,
                     status.effect,
+                    status.font,
                     status.monitor.as_deref().unwrap_or("-"),
                     status.compositor_backend,
                 );
@@ -338,6 +341,7 @@ impl DaemonState {
         appearance.background = self.ui_state.background;
         appearance.theme = self.ui_state.theme;
         appearance.effect = self.ui_state.effect;
+        appearance.font = self.ui_state.font;
         appearance.opacity = self.ui_state.opacity;
         appearance.scale = self.ui_state.scale;
         self.wayland.set_appearance(appearance);
@@ -395,6 +399,7 @@ impl DaemonState {
             background: self.wayland.background(),
             theme: self.wayland.theme(),
             effect: self.wayland.effect(),
+            font: self.wayland.font(),
             opacity: self.wayland.opacity(),
             monitor: self.wayland.active_monitor(),
             compositor_backend: self.wayland.compositor_backend().to_string(),
@@ -430,6 +435,7 @@ impl DaemonState {
             background: self.wayland.background(),
             theme: self.wayland.theme(),
             effect: self.wayland.effect(),
+            font: self.wayland.font(),
             opacity: self.wayland.opacity(),
             notifications_enabled: self.config.alerts.desktop_notification,
             sound_enabled: self.config.alerts.sound_enabled,
@@ -587,6 +593,12 @@ impl DaemonState {
                 self.save_ui_state();
                 IpcResponse::Ok
             }
+            IpcRequest::SetFont { font } => {
+                self.wayland.set_font(font);
+                self.ui_state.font = font;
+                self.save_ui_state();
+                IpcResponse::Ok
+            }
             IpcRequest::SetOpacity { value } => {
                 let clamped = if value.is_finite() {
                     value.clamp(0.15, 0.95)
@@ -663,6 +675,11 @@ impl DaemonState {
                 self.ui_state.effect = effect;
                 self.save_ui_state();
             }
+            TrayAction::SetFont(font) => {
+                self.wayland.set_font(font);
+                self.ui_state.font = font;
+                self.save_ui_state();
+            }
             TrayAction::SetOpacity(opacity) => {
                 let clamped = opacity.clamp(0.15, 0.95);
                 self.wayland.set_opacity(clamped);
@@ -708,6 +725,7 @@ impl DaemonState {
         self.ui_state.background = new_cfg.appearance.background;
         self.ui_state.theme = new_cfg.appearance.theme;
         self.ui_state.effect = new_cfg.appearance.effect;
+        self.ui_state.font = new_cfg.appearance.font;
         self.ui_state.opacity = new_cfg.appearance.opacity;
         self.ui_state.scale = new_cfg.appearance.scale;
         self.config = new_cfg;
@@ -773,6 +791,7 @@ fn run_daemon(paths: &AppPaths) -> Result<()> {
     appearance.background = ui_state.background;
     appearance.theme = ui_state.theme;
     appearance.effect = ui_state.effect;
+    appearance.font = ui_state.font;
     appearance.opacity = ui_state.opacity;
     appearance.scale = ui_state.scale;
 
@@ -810,6 +829,7 @@ fn run_daemon(paths: &AppPaths) -> Result<()> {
         background: wayland.background(),
         theme: wayland.theme(),
         effect: wayland.effect(),
+        font: wayland.font(),
         opacity: wayland.opacity(),
         notifications_enabled: config.alerts.desktop_notification,
         sound_enabled: config.alerts.sound_enabled,

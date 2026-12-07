@@ -8,14 +8,17 @@ pub enum BackgroundMode {
     Transparent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeName {
+    #[default]
+    Catime,
     Obsidian,
     Frost,
     Catppuccin,
     Nord,
     Sakura,
+    Sunset,
     Aurora,
 }
 
@@ -23,10 +26,22 @@ pub enum ThemeName {
 #[serde(rename_all = "lowercase")]
 pub enum TextEffect {
     #[default]
-    Glow,
-    Glass,
-    Neon,
     Clean,
+    Glass,
+    Glow,
+    Neon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum FontPreset {
+    #[default]
+    Wallpoet,
+    Silkscreen,
+    Jacquard,
+    Chakra,
+    Serif,
+    System,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -167,6 +182,12 @@ pub enum Command {
         name: TextEffect,
     },
 
+    /// Switch display typography font preset
+    Font {
+        #[arg(value_enum)]
+        name: FontPreset,
+    },
+
     /// Set card opacity (0.15..=0.95)
     Opacity {
         /// Opacity value between 0.15 and 0.95
@@ -294,6 +315,25 @@ mod tests {
             cli.command,
             Some(Command::Bg {
                 mode: BgArg::Transparent
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_font_and_theme_catime_presets() {
+        let cli = Cli::try_parse_from(["flowtime", "font", "silkscreen"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Font {
+                name: FontPreset::Silkscreen
+            })
+        ));
+
+        let cli = Cli::try_parse_from(["flowtime", "theme", "catime"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Theme {
+                name: ThemeName::Catime
             })
         ));
     }

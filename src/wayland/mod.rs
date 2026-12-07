@@ -45,7 +45,7 @@ use wayland_protocols::wp::{
     viewporter::client::wp_viewporter::WpViewporter,
 };
 
-use crate::cli::{BackgroundMode, TextEffect, ThemeName};
+use crate::cli::{BackgroundMode, FontPreset, TextEffect, ThemeName};
 use crate::config::AppearanceConfig;
 use crate::timer::{MonitorInfo, TimerRunState, TimerSnapshot};
 use crate::ui::renderer::GlassRenderer;
@@ -417,6 +417,10 @@ impl WaylandApp {
         self.appearance.effect
     }
 
+    pub fn font(&self) -> FontPreset {
+        self.appearance.font
+    }
+
     pub fn opacity(&self) -> f32 {
         self.appearance.opacity
     }
@@ -445,6 +449,14 @@ impl WaylandApp {
     pub fn set_effect(&mut self, effect: TextEffect) {
         if self.appearance.effect != effect {
             self.appearance.effect = effect;
+            self.dirty = true;
+        }
+    }
+
+    /// Updates display font preset and marks the card dirty.
+    pub fn set_font(&mut self, font: FontPreset) {
+        if self.appearance.font != font {
+            self.appearance.font = font;
             self.dirty = true;
         }
     }
@@ -694,6 +706,7 @@ impl WaylandApp {
             self.appearance.theme,
             self.appearance.background,
             self.appearance.effect,
+            self.appearance.font,
             &self.appearance.font_family,
             self.appearance.opacity,
             self.appearance.ghost_opacity,
