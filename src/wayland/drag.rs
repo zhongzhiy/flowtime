@@ -4,17 +4,21 @@ const SNAP_THRESHOLD_PX: i32 = 18;
 /// Frame-synchronized drag state machine for `wlr-layer-shell` overlays.
 ///
 /// Under `wlr-layer-shell`, surface-local pointer coordinates shift whenever
-/// margins move the surface on the next compositor commit. Accumulating raw
-/// `wl_pointer::Motion` deltas before a frame callback causes bounce-back
-/// jitter; instead, `update_motion` overwrites `pending_delta` relative to
-/// `grab_local` and applies it once per frame commit.
+/// margins move the surface on the next compositor commit. Any `wl_pointer::Motion`
+/// events arriving before the compositor acknowledges the margin commit are still
+/// reported in the OLD surface-local coordinate frame; applying them causes
+/// delayed-feedback overshoot and back-and-forth wobble.
+///
+/// This controller uses a strict in-flight commit barrier (`move_in_flight`):
+/// once a motion commit is issued, subsequent `on_motion` calls are dropped
+/// until `ack_frame_commit` is called on the compositor's `wl_callback::Done`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DragController {
     pos_x: i32,
     pos_y: i32,
     dragging: bool,
     grab_local: (f64, f64),
-    pending_delta: Option<(i32, i32)>,
+    move_in_flight: bool,
 }
 
 impl DragController {
@@ -25,7 +29,7 @@ impl DragController {
             pos_y: y,
             dragging: false,
             grab_local: (0.0, 0.0),
-            pending_delta: None,
+            move_in_flight: false,
         }
     }
 
@@ -45,37 +49,41 @@ impl DragController {
         self.dragging
     }
 
+    /// Returns `true` while waiting for the compositor frame callback after a move commit.
+    pub fn is_move_in_flight(&self) -> bool {
+        self.move_in_flight
+    }
+
     /// Starts a drag gesture anchored at card-local pointer coordinates `(local_x, local_y)`.
     pub fn begin_drag(&mut self, local_x: f64, local_y: f64) {
         self.dragging = true;
         self.grab_local = (local_x, local_y);
-        self.pending_delta = None;
+        self.move_in_flight = false;
     }
 
-    /// Records the latest pointer position in card-local coordinates.
+    /// Evaluates pointer motion in card-local coordinates and returns the next clamped
+    /// `(x, y)` margin if a commit should be issued.
     ///
-    /// Strictly overwrites `pending_delta` relative to `grab_local` and never
-    /// accumulates across multiple motion events prior to frame commit.
-    pub fn update_motion(&mut self, local_x: f64, local_y: f64) {
-        if !self.dragging {
-            return;
-        }
-        let dx = (local_x - self.grab_local.0).round() as i32;
-        let dy = (local_y - self.grab_local.1).round() as i32;
-        self.pending_delta = Some((dx, dy));
-    }
-
-    /// Consumes `pending_delta`, applies it once, and clamps to monitor bounds.
-    ///
-    /// Returns `Some((x, y))` if the clamped position changed.
-    pub fn take_frame_commit(
+    /// Strictly drops motion while `move_in_flight` is true so pre-commit events
+    /// measured in the stale coordinate frame are never double-counted.
+    pub fn on_motion(
         &mut self,
+        local_x: f64,
+        local_y: f64,
         monitor_w: i32,
         monitor_h: i32,
         card_w: i32,
         card_h: i32,
     ) -> Option<(i32, i32)> {
-        let (dx, dy) = self.pending_delta.take()?;
+        if !self.dragging || self.move_in_flight {
+            return None;
+        }
+        let dx = (local_x - self.grab_local.0).round() as i32;
+        let dy = (local_y - self.grab_local.1).round() as i32;
+        if dx == 0 && dy == 0 {
+            return None;
+        }
+
         let (next_x, next_y) = clamp_position(
             self.pos_x.saturating_add(dx),
             self.pos_y.saturating_add(dy),
@@ -84,17 +92,23 @@ impl DragController {
             card_w,
             card_h,
         );
-        if next_x != self.pos_x || next_y != self.pos_y {
-            self.pos_x = next_x;
-            self.pos_y = next_y;
-            Some((next_x, next_y))
-        } else {
-            None
+        if next_x == self.pos_x && next_y == self.pos_y {
+            return None;
         }
+
+        self.pos_x = next_x;
+        self.pos_y = next_y;
+        self.move_in_flight = true;
+        Some((next_x, next_y))
     }
 
-    /// Ends the active drag, flushing any pending delta, clamping to monitor
-    /// bounds, and optionally snapping near edges to `edge_padding`.
+    /// Releases the in-flight commit barrier once the compositor signals `wl_callback::Done`.
+    pub fn ack_frame_commit(&mut self) {
+        self.move_in_flight = false;
+    }
+
+    /// Ends the active drag, clamping to monitor bounds and optionally snapping
+    /// near edges to `edge_padding`.
     pub fn end_drag(
         &mut self,
         snap_enabled: bool,
@@ -104,11 +118,8 @@ impl DragController {
         card_w: i32,
         card_h: i32,
     ) -> (i32, i32) {
-        if let Some((dx, dy)) = self.pending_delta.take() {
-            self.pos_x = self.pos_x.saturating_add(dx);
-            self.pos_y = self.pos_y.saturating_add(dy);
-        }
         self.dragging = false;
+        self.move_in_flight = false;
 
         let max_x = (monitor_w - card_w).max(0);
         let max_y = (monitor_h - card_h).max(0);
@@ -173,36 +184,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn multiple_motions_before_frame_commit_do_not_double_accumulate() {
+    fn stale_motions_while_in_flight_are_dropped_until_frame_ack() {
         let mut drag = DragController::new(100, 100);
         drag.begin_drag(50.0, 20.0);
         assert!(drag.is_dragging());
+        assert!(!drag.is_move_in_flight());
 
-        // Simulate three high-frequency motion events before the compositor frame callback fires.
-        drag.update_motion(60.0, 25.0);
-        drag.update_motion(65.0, 30.0);
-        drag.update_motion(72.0, 35.0);
+        // First motion commits (+22, +15) -> (122, 115) and arms barrier.
+        assert_eq!(
+            drag.on_motion(72.0, 35.0, 1920, 1080, 240, 78),
+            Some((122, 115))
+        );
+        assert!(drag.is_move_in_flight());
 
-        // Only the final offset (+22, +15) relative to grab_local (50, 20) should be applied.
-        let committed = drag.take_frame_commit(1920, 1080, 240, 78);
-        assert_eq!(committed, Some((122, 115)));
+        // Subsequent stale motion events before compositor ack MUST be dropped (no overshoot/wobble).
+        assert_eq!(drag.on_motion(75.0, 38.0, 1920, 1080, 240, 78), None);
+        assert_eq!(drag.on_motion(80.0, 40.0, 1920, 1080, 240, 78), None);
         assert_eq!(drag.pos(), (122, 115));
 
-        // Subsequent commit with no new motion must be a no-op.
-        assert_eq!(drag.take_frame_commit(1920, 1080, 240, 78), None);
+        // After compositor acks the commit, surface coordinates have shifted by (+22, +15),
+        // so moving the cursor another (+5, -3) reports (55, 17) relative to grab_local (50, 20).
+        drag.ack_frame_commit();
+        assert!(!drag.is_move_in_flight());
+        assert_eq!(
+            drag.on_motion(55.0, 17.0, 1920, 1080, 240, 78),
+            Some((127, 112))
+        );
+        assert_eq!(drag.pos(), (127, 112));
     }
 
     #[test]
-    fn frame_commit_clamps_to_monitor_bounds() {
-        let mut drag = DragController::new(10, 10);
+    fn clamped_noop_does_not_arm_in_flight_barrier() {
+        let mut drag = DragController::new(0, 0);
         drag.begin_drag(40.0, 40.0);
 
-        drag.update_motion(-100.0, -50.0);
-        assert_eq!(drag.take_frame_commit(1920, 1080, 240, 78), Some((0, 0)));
+        // Moving further past top-left bound clamps to (0, 0) (no change -> None, barrier stays clear).
+        assert_eq!(drag.on_motion(10.0, 10.0, 1920, 1080, 240, 78), None);
+        assert!(!drag.is_move_in_flight());
 
-        drag.update_motion(5000.0, 5000.0);
+        // Moving back inside screen still responds immediately.
         assert_eq!(
-            drag.take_frame_commit(1920, 1080, 240, 78),
+            drag.on_motion(55.0, 60.0, 1920, 1080, 240, 78),
+            Some((15, 20))
+        );
+        assert!(drag.is_move_in_flight());
+
+        drag.ack_frame_commit();
+        assert_eq!(
+            drag.on_motion(5000.0, 5000.0, 1920, 1080, 240, 78),
             Some((1920 - 240, 1080 - 78))
         );
     }
@@ -211,10 +240,11 @@ mod tests {
     fn end_drag_snaps_near_edges_when_enabled() {
         let mut drag = DragController::new(12, 15);
         drag.begin_drag(10.0, 10.0);
-        drag.update_motion(10.0, 10.0);
+        assert_eq!(drag.on_motion(10.0, 10.0, 1920, 1080, 240, 78), None);
         let pos = drag.end_drag(true, 14, 1920, 1080, 240, 78);
         assert_eq!(pos, (14, 14));
         assert!(!drag.is_dragging());
+        assert!(!drag.is_move_in_flight());
 
         // Near bottom-right edge (within 18px of max_x=1680, max_y=1002)
         let mut drag_br = DragController::new(1670, 990);
@@ -224,13 +254,19 @@ mod tests {
     }
 
     #[test]
-    fn end_drag_respects_snap_disabled_and_flushes_pending_delta() {
+    fn end_drag_does_not_flush_dropped_motion_and_respects_snap_disabled() {
         let mut drag = DragController::new(50, 50);
         drag.begin_drag(30.0, 30.0);
-        drag.update_motion(-15.0, -15.0); // delta (-45, -45) -> (5, 5)
+        assert_eq!(
+            drag.on_motion(20.0, 20.0, 1920, 1080, 240, 78),
+            Some((40, 40))
+        );
+        // Stale event while in flight is ignored and NOT flushed on release.
+        assert_eq!(drag.on_motion(5.0, 5.0, 1920, 1080, 240, 78), None);
         let pos = drag.end_drag(false, 14, 1920, 1080, 240, 78);
-        assert_eq!(pos, (5, 5));
+        assert_eq!(pos, (40, 40));
         assert!(!drag.is_dragging());
+        assert!(!drag.is_move_in_flight());
     }
 
     #[test]
@@ -245,8 +281,7 @@ mod tests {
     #[test]
     fn motion_ignored_when_not_dragging() {
         let mut drag = DragController::new(200, 300);
-        drag.update_motion(250.0, 350.0);
-        assert_eq!(drag.take_frame_commit(1920, 1080, 240, 78), None);
+        assert_eq!(drag.on_motion(250.0, 350.0, 1920, 1080, 240, 78), None);
         assert_eq!(drag.pos(), (200, 300));
     }
 }
