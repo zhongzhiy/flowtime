@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::cli::{BackgroundMode, ThemeName};
+use crate::cli::{BackgroundMode, TextEffect, ThemeName};
 use crate::timer::{MonitorInfo, TimerSnapshot};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -53,6 +53,7 @@ pub enum IpcRequest {
     SetGhost { enabled: Option<bool> },
     SetBackground { mode: Option<BackgroundMode> },
     SetTheme { theme: ThemeName },
+    SetEffect { effect: TextEffect },
     SetOpacity { value: f32 },
     SwitchMonitor { target: String },
     ListMonitors,
@@ -69,6 +70,8 @@ pub struct StatusSnapshot {
     pub ghost: bool,
     pub background: BackgroundMode,
     pub theme: ThemeName,
+    #[serde(default)]
+    pub effect: TextEffect,
     pub opacity: f32,
     pub monitor: Option<String>,
     pub compositor_backend: String,
@@ -322,6 +325,7 @@ mod tests {
             ghost: false,
             background: BackgroundMode::Blur,
             theme: ThemeName::Obsidian,
+            effect: TextEffect::Glow,
             opacity: 0.72,
             monitor: Some("eDP-1".to_string()),
             compositor_backend: "wlr-layer-shell".to_string(),
@@ -472,6 +476,7 @@ mod tests {
         assert_eq!(obj.get("ghost").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(obj.get("background").and_then(|v| v.as_str()), Some("blur"));
         assert_eq!(obj.get("theme").and_then(|v| v.as_str()), Some("obsidian"));
+        assert_eq!(obj.get("effect").and_then(|v| v.as_str()), Some("glow"));
         assert_eq!(obj.get("monitor").and_then(|v| v.as_str()), Some("eDP-1"));
         assert_eq!(
             obj.get("compositor_backend").and_then(|v| v.as_str()),
@@ -520,6 +525,9 @@ mod tests {
             },
             IpcRequest::SetTheme {
                 theme: ThemeName::Catppuccin,
+            },
+            IpcRequest::SetEffect {
+                effect: TextEffect::Neon,
             },
             IpcRequest::SetOpacity { value: 0.85 },
             IpcRequest::SwitchMonitor {

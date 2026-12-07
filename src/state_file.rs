@@ -5,8 +5,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::cli::{BackgroundMode, ThemeName};
+use crate::cli::{BackgroundMode, TextEffect, ThemeName};
 use crate::config::Config;
+
+fn default_scale() -> f32 {
+    1.0
+}
 
 #[derive(Debug, Error)]
 pub enum StateError {
@@ -27,7 +31,11 @@ pub struct UiState {
     pub y: Option<i32>,
     pub background: BackgroundMode,
     pub theme: ThemeName,
+    #[serde(default)]
+    pub effect: TextEffect,
     pub opacity: f32,
+    #[serde(default = "default_scale")]
+    pub scale: f32,
 }
 
 impl UiState {
@@ -40,7 +48,9 @@ impl UiState {
             y: None,
             background: clamped.appearance.background,
             theme: clamped.appearance.theme,
+            effect: clamped.appearance.effect,
             opacity: clamped.appearance.opacity,
+            scale: clamped.appearance.scale,
         }
     }
 
@@ -63,6 +73,11 @@ impl UiState {
                     state.opacity.clamp(0.15, 0.95)
                 } else {
                     fallback.opacity
+                };
+                state.scale = if state.scale.is_finite() {
+                    state.scale.clamp(0.75, 1.6)
+                } else {
+                    fallback.scale
                 };
                 state
             }
@@ -163,7 +178,9 @@ mod tests {
             y: Some(14),
             background: BackgroundMode::Transparent,
             theme: ThemeName::Nord,
+            effect: TextEffect::Neon,
             opacity: 0.85,
+            scale: 1.15,
         };
         state.save_atomic_at(&state_path).unwrap();
 

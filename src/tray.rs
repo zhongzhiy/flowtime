@@ -3,7 +3,7 @@ use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Status, ToolTip, Tray};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::cli::{BackgroundMode, ThemeName};
+use crate::cli::{BackgroundMode, TextEffect, ThemeName};
 use crate::timer::{MonitorInfo, TimerPhase, TimerRunState};
 
 const ICON_SIZE: u32 = 22;
@@ -20,6 +20,7 @@ pub enum TrayAction {
     StartStopwatch,
     SetBackground(BackgroundMode),
     SetTheme(ThemeName),
+    SetEffect(TextEffect),
     SetOpacity(f32),
     ToggleVisibility,
     ToggleGhost,
@@ -40,6 +41,7 @@ pub struct TraySnapshot {
     pub ghost: bool,
     pub background: BackgroundMode,
     pub theme: ThemeName,
+    pub effect: TextEffect,
     pub opacity: f32,
     pub notifications_enabled: bool,
     pub sound_enabled: bool,
@@ -56,6 +58,7 @@ impl Default for TraySnapshot {
             ghost: false,
             background: BackgroundMode::Blur,
             theme: ThemeName::Obsidian,
+            effect: TextEffect::Glow,
             opacity: 0.72,
             notifications_enabled: true,
             sound_enabled: true,
@@ -225,6 +228,8 @@ impl FlowtimeTray {
             ("Frost", ThemeName::Frost),
             ("Catppuccin", ThemeName::Catppuccin),
             ("Nord", ThemeName::Nord),
+            ("Sakura", ThemeName::Sakura),
+            ("Aurora", ThemeName::Aurora),
         ]
         .into_iter()
         .map(|(label, theme)| {
@@ -233,6 +238,26 @@ impl FlowtimeTray {
                 checked: self.snapshot.theme == theme,
                 activate: Box::new(move |tray: &mut Self| {
                     tray.emit(TrayAction::SetTheme(theme));
+                }),
+                ..Default::default()
+            }
+            .into()
+        })
+        .collect();
+
+        let effect_items = [
+            ("Glow (Catime)", TextEffect::Glow),
+            ("Liquid Glass", TextEffect::Glass),
+            ("Neon", TextEffect::Neon),
+            ("Clean", TextEffect::Clean),
+        ]
+        .into_iter()
+        .map(|(label, effect)| {
+            CheckmarkItem {
+                label: label.to_string(),
+                checked: self.snapshot.effect == effect,
+                activate: Box::new(move |tray: &mut Self| {
+                    tray.emit(TrayAction::SetEffect(effect));
                 }),
                 ..Default::default()
             }
@@ -263,6 +288,12 @@ impl FlowtimeTray {
                 SubMenu {
                     label: "Theme".to_string(),
                     submenu: theme_items,
+                    ..Default::default()
+                }
+                .into(),
+                SubMenu {
+                    label: "Text Effect".to_string(),
+                    submenu: effect_items,
                     ..Default::default()
                 }
                 .into(),

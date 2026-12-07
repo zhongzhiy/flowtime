@@ -2,11 +2,11 @@ pub mod renderer;
 pub mod theme;
 
 /// Base logical card width in pixels at `scale = 1.0`.
-pub const BASE_CARD_WIDTH: f32 = 240.0;
+pub const BASE_CARD_WIDTH: f32 = 260.0;
 /// Base logical card height in pixels at `scale = 1.0`.
-pub const BASE_CARD_HEIGHT: f32 = 78.0;
+pub const BASE_CARD_HEIGHT: f32 = 94.0;
 /// Base corner radius in logical pixels at `scale = 1.0`.
-pub const BASE_CORNER_RADIUS: f32 = 18.0;
+pub const BASE_CORNER_RADIUS: f32 = 22.0;
 
 /// Duration (in seconds) of hover button fade and ghost opacity transitions.
 const TRANSITION_DURATION_SECS: f32 = 0.18;
@@ -87,10 +87,10 @@ impl CardMetrics {
             .min(logical_width * 0.5)
             .min(logical_height * 0.5);
 
-        let pad_right = 13.0 * s;
-        let btn_size = 18.0 * s;
-        let btn_gap = 4.0 * s;
-        let btn_y = 11.0 * s;
+        let pad_right = 12.0 * s;
+        let btn_size = 20.0 * s;
+        let btn_gap = 6.0 * s;
+        let btn_y = 10.0 * s;
 
         let next_x = logical_width - pad_right - btn_size;
         let stop_x = next_x - btn_gap - btn_size;
@@ -368,9 +368,9 @@ mod tests {
     #[test]
     fn hit_test_distinguishes_buttons_drag_area_and_outside() {
         let metrics = CardMetrics::from_scale(1.0);
-        assert_eq!(metrics.logical_width, 240.0);
-        assert_eq!(metrics.logical_height, 78.0);
-        assert_eq!(metrics.corner_radius, 18.0);
+        assert_eq!(metrics.logical_width, 260.0);
+        assert_eq!(metrics.logical_height, 94.0);
+        assert_eq!(metrics.corner_radius, 22.0);
 
         // Outside bounding box and outside rounded corner.
         assert_eq!(hit_test(-1.0, 20.0, &metrics, true), HitZone::Outside);

@@ -15,6 +15,18 @@ pub enum ThemeName {
     Frost,
     Catppuccin,
     Nord,
+    Sakura,
+    Aurora,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum TextEffect {
+    #[default]
+    Glow,
+    Glass,
+    Neon,
+    Clean,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -147,6 +159,12 @@ pub enum Command {
     Theme {
         #[arg(value_enum)]
         name: ThemeName,
+    },
+
+    /// Switch Catime-style text rendering effect
+    Effect {
+        #[arg(value_enum)]
+        name: TextEffect,
     },
 
     /// Set card opacity (0.15..=0.95)

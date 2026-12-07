@@ -12,7 +12,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
 use flowtime::alerts::AlertService;
-use flowtime::cli::{BgArg, Cli, Command, ExportFormat, ThemeName, ToggleArg};
+use flowtime::cli::{BgArg, Cli, Command, ExportFormat, TextEffect, ThemeName, ToggleArg};
 use flowtime::config::{spawn_config_watcher, AppPaths, Config, ConfigWatcherHandle};
 use flowtime::ipc::{IpcClient, IpcError, IpcRequest, IpcResponse, IpcServer, StatusSnapshot};
 use flowtime::state_file::UiState;
@@ -199,6 +199,7 @@ fn run_client_command(paths: &AppPaths, cmd: Command) -> Result<()> {
             (IpcRequest::SetBackground { mode: bg }, true, false)
         }
         Command::Theme { name } => (IpcRequest::SetTheme { theme: name }, true, false),
+        Command::Effect { name } => (IpcRequest::SetEffect { effect: name }, true, false),
         Command::Opacity { value } => (IpcRequest::SetOpacity { value }, true, false),
         Command::Monitor { target } => {
             if target.eq_ignore_ascii_case("list") {
@@ -238,6 +239,7 @@ fn run_client_command(paths: &AppPaths, cmd: Command) -> Result<()> {
                         ghost: false,
                         background: flowtime::cli::BackgroundMode::Blur,
                         theme: ThemeName::Obsidian,
+                        effect: TextEffect::Glow,
                         opacity: 0.72,
                         monitor: None,
                         compositor_backend: "not-running".to_string(),
@@ -294,7 +296,7 @@ fn print_ipc_response(resp: IpcResponse, json_output: bool) -> Result<()> {
                 };
                 let tag_str = status.timer.tag.as_deref().unwrap_or("-");
                 println!(
-                    "{} [{} / {}] {} | tag: {} | visible: {} | ghost: {} | bg: {:?} | theme: {:?} | monitor: {} ({})",
+                    "{} [{} / {}] {} | tag: {} | visible: {} | ghost: {} | bg: {:?} | theme: {:?} | effect: {:?} | monitor: {} ({})",
                     status.timer.mode_name,
                     state_str,
                     phase_str,
@@ -304,6 +306,7 @@ fn print_ipc_response(resp: IpcResponse, json_output: bool) -> Result<()> {
                     status.ghost,
                     status.background,
                     status.theme,
+                    status.effect,
                     status.monitor.as_deref().unwrap_or("-"),
                     status.compositor_backend,
                 );
@@ -334,7 +337,9 @@ impl DaemonState {
         let mut appearance = self.config.appearance.clone();
         appearance.background = self.ui_state.background;
         appearance.theme = self.ui_state.theme;
+        appearance.effect = self.ui_state.effect;
         appearance.opacity = self.ui_state.opacity;
+        appearance.scale = self.ui_state.scale;
         self.wayland.set_appearance(appearance);
     }
 
@@ -389,6 +394,7 @@ impl DaemonState {
             ghost: self.wayland.is_ghost(),
             background: self.wayland.background(),
             theme: self.wayland.theme(),
+            effect: self.wayland.effect(),
             opacity: self.wayland.opacity(),
             monitor: self.wayland.active_monitor(),
             compositor_backend: self.wayland.compositor_backend().to_string(),
@@ -423,6 +429,7 @@ impl DaemonState {
             ghost: self.wayland.is_ghost(),
             background: self.wayland.background(),
             theme: self.wayland.theme(),
+            effect: self.wayland.effect(),
             opacity: self.wayland.opacity(),
             notifications_enabled: self.config.alerts.desktop_notification,
             sound_enabled: self.config.alerts.sound_enabled,
@@ -450,6 +457,10 @@ impl DaemonState {
                     self.ui_state.monitor_name = monitor;
                     self.ui_state.x = Some(x);
                     self.ui_state.y = Some(y);
+                    self.save_ui_state();
+                }
+                WaylandEvent::ScaleChanged(scale) => {
+                    self.ui_state.scale = scale;
                     self.save_ui_state();
                 }
                 WaylandEvent::FallbackNotice(msg) => {
@@ -570,6 +581,12 @@ impl DaemonState {
                 self.save_ui_state();
                 IpcResponse::Ok
             }
+            IpcRequest::SetEffect { effect } => {
+                self.wayland.set_effect(effect);
+                self.ui_state.effect = effect;
+                self.save_ui_state();
+                IpcResponse::Ok
+            }
             IpcRequest::SetOpacity { value } => {
                 let clamped = if value.is_finite() {
                     value.clamp(0.15, 0.95)
@@ -641,6 +658,11 @@ impl DaemonState {
                 self.ui_state.theme = theme;
                 self.save_ui_state();
             }
+            TrayAction::SetEffect(effect) => {
+                self.wayland.set_effect(effect);
+                self.ui_state.effect = effect;
+                self.save_ui_state();
+            }
             TrayAction::SetOpacity(opacity) => {
                 let clamped = opacity.clamp(0.15, 0.95);
                 self.wayland.set_opacity(clamped);
@@ -685,7 +707,9 @@ impl DaemonState {
         self.timer.update_config(new_cfg.to_timer_config());
         self.ui_state.background = new_cfg.appearance.background;
         self.ui_state.theme = new_cfg.appearance.theme;
+        self.ui_state.effect = new_cfg.appearance.effect;
         self.ui_state.opacity = new_cfg.appearance.opacity;
+        self.ui_state.scale = new_cfg.appearance.scale;
         self.config = new_cfg;
         self.sync_ui_appearance();
         self.save_ui_state();
@@ -748,7 +772,9 @@ fn run_daemon(paths: &AppPaths) -> Result<()> {
     let mut appearance = config.appearance.clone();
     appearance.background = ui_state.background;
     appearance.theme = ui_state.theme;
+    appearance.effect = ui_state.effect;
     appearance.opacity = ui_state.opacity;
+    appearance.scale = ui_state.scale;
 
     let (wayland, wayland_source) = WaylandApp::connect(WaylandInitConfig {
         appearance,
@@ -783,6 +809,7 @@ fn run_daemon(paths: &AppPaths) -> Result<()> {
         ghost: wayland.is_ghost(),
         background: wayland.background(),
         theme: wayland.theme(),
+        effect: wayland.effect(),
         opacity: wayland.opacity(),
         notifications_enabled: config.alerts.desktop_notification,
         sound_enabled: config.alerts.sound_enabled,

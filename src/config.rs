@@ -12,7 +12,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::cli::{BackgroundMode, ThemeName};
+use crate::cli::{BackgroundMode, TextEffect, ThemeName};
 use crate::timer::TimerConfig;
 
 const CONFIG_DEBOUNCE_MS: u64 = 150;
@@ -144,6 +144,8 @@ pub struct Config {
 pub struct AppearanceConfig {
     pub theme: ThemeName,
     pub background: BackgroundMode,
+    pub effect: TextEffect,
+    pub font_family: String,
     pub opacity: f32,
     pub ghost_opacity: f32,
     pub scale: f32,
@@ -157,10 +159,12 @@ impl Default for AppearanceConfig {
         Self {
             theme: ThemeName::Obsidian,
             background: BackgroundMode::Blur,
+            effect: TextEffect::Glow,
+            font_family: String::new(),
             opacity: 0.72,
             ghost_opacity: 0.30,
             scale: 1.0,
-            corner_radius: 18.0,
+            corner_radius: 22.0,
             snap_to_edge: true,
             edge_padding: 14,
         }
@@ -256,12 +260,14 @@ impl Config {
 
     pub fn default_toml_with_comments() -> String {
         r#"[appearance]
-theme = "obsidian"             # obsidian | frost | catppuccin | nord
+theme = "obsidian"             # obsidian | frost | catppuccin | nord | sakura | aurora
 background = "blur"            # blur | transparent
+effect = "glow"                # glow | glass | neon | clean
+font_family = ""               # Empty = auto-detect sleek display font (e.g. "Outfit", "Inter")
 opacity = 0.72                 # 0.15..=0.95
 ghost_opacity = 0.30           # Ghost click-through opacity (0.05..=0.90)
-scale = 1.0                    # Card scale factor (0.75..=1.6)
-corner_radius = 18.0           # Corner radius in logical px (0.0..=36.0)
+scale = 1.0                    # Card scale factor (0.75..=1.6, also adjustable via scroll wheel)
+corner_radius = 22.0           # Corner radius in logical px (0.0..=36.0)
 snap_to_edge = true
 edge_padding = 14              # Edge margin in logical px (0..=100)
 
@@ -595,6 +601,8 @@ opacity = 0.88
             appearance: AppearanceConfig {
                 theme: ThemeName::Frost,
                 background: BackgroundMode::Transparent,
+                effect: TextEffect::Neon,
+                font_family: String::new(),
                 opacity: 2.0,
                 ghost_opacity: 0.01,
                 scale: 0.2,

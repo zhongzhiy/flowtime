@@ -5,7 +5,7 @@ A lightweight, borderless glass floating timer for Linux Wayland (`wlr-layer-she
 ## Features
 
 - **Always on top & cross-workspace**: Uses `wlr-layer-shell` (`Layer::Overlay`) on Hyprland, Sway/SwayFX, Niri, River, and KDE Plasma 6; falls back cleanly to a frameless `xdg_toplevel` on GNOME.
-- **Borderless glass card**: Zero border stroke, 18px rounded corners, HiDPI fractional scaling (`wp_fractional_scale_v1`), 4 built-in themes (`obsidian`, `frost`, `catppuccin`, `nord`), and live switching between **Gaussian blur** and **transparent** backdrop.
+- **Borderless Catime-inspired aesthetics**: Zero border stroke, centered glowing hero typography (`Glow`, `Liquid Glass`, `Neon`, `Clean`), truly transparent floating mode at rest or crystal-clear acrylic Gaussian blur, 6 built-in themes (`obsidian`, `frost`, `catppuccin`, `nord`, `sakura`, `aurora`), HiDPI fractional scaling (`wp_fractional_scale_v1`), and scroll-wheel resizing right over the card.
 - **Frame-synced dragging & Ghost mode**: Smooth jitter-free dragging with optional edge snapping, hover-revealed icon controls, and one-key **Ghost click-through mode** (native empty `wl_region`).
 - **4-in-1 timer + JSONL logging**: Flowtime (count-up with proportional break calculation), Stopwatch, Countdown, and 4-cycle Pomodoro, saved to `~/.local/share/flowtime/sessions.jsonl`.
 - **Zero GUI settings bloat**: Controlled via the floating card, system tray icon (`StatusNotifierItem`), hot-reloaded `config.toml`, and full CLI (`flowtime status --json` for Waybar/Quickshell).
@@ -40,7 +40,8 @@ flowtime pomo -t "Deep Work"
 flowtime pause | resume | toggle | next | stop | reset
 flowtime ghost toggle
 flowtime bg transparent     # or: flowtime bg blur
-flowtime theme catppuccin   # obsidian | frost | catppuccin | nord
+flowtime theme sakura       # obsidian | frost | catppuccin | nord | sakura | aurora
+flowtime effect neon        # glow | glass | neon | clean
 flowtime opacity 0.78
 flowtime monitor next       # or: flowtime monitor list
 
@@ -108,8 +109,10 @@ bind = SUPER, F11, exec, flowtime toggle-visibility
 
 Auto-generated on first launch at `~/.config/flowtime/config.toml` and hot-reloaded on save:
 
-- `appearance.theme`: `obsidian` | `frost` | `catppuccin` | `nord`
+- `appearance.theme`: `obsidian` | `frost` | `catppuccin` | `nord` | `sakura` | `aurora`
 - `appearance.background`: `blur` | `transparent`
-- `appearance.opacity` / `ghost_opacity` / `scale` / `corner_radius` / `snap_to_edge`
+- `appearance.effect`: `glow` | `glass` | `neon` | `clean`
+- `appearance.font_family`: display font override (empty auto-detects `Outfit` / `SF Pro Display` / `Inter` / `Maple Mono` / `JetBrains Mono` / `Adwaita Sans`)
+- `appearance.opacity` / `ghost_opacity` / `scale` (also adjustable via mouse scroll wheel) / `corner_radius` / `snap_to_edge`
 - `timer.flowtime_break_ratio` / `pomodoro_*` / `auto_advance` / `min_log_secs`
 - `alerts.desktop_notification` / `sound_enabled` / `sound_volume` / `custom_sound_path` / `pulse_on_finish`

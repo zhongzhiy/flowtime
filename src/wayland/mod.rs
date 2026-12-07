@@ -45,7 +45,7 @@ use wayland_protocols::wp::{
     viewporter::client::wp_viewporter::WpViewporter,
 };
 
-use crate::cli::{BackgroundMode, ThemeName};
+use crate::cli::{BackgroundMode, TextEffect, ThemeName};
 use crate::config::AppearanceConfig;
 use crate::timer::{MonitorInfo, TimerRunState, TimerSnapshot};
 use crate::ui::renderer::GlassRenderer;
@@ -83,6 +83,7 @@ pub enum WaylandEvent {
         x: i32,
         y: i32,
     },
+    ScaleChanged(f32),
     FallbackNotice(String),
     OutputsChanged,
     SurfaceClosed,
@@ -412,6 +413,10 @@ impl WaylandApp {
         self.appearance.theme
     }
 
+    pub fn effect(&self) -> TextEffect {
+        self.appearance.effect
+    }
+
     pub fn opacity(&self) -> f32 {
         self.appearance.opacity
     }
@@ -432,6 +437,14 @@ impl WaylandApp {
     pub fn set_theme(&mut self, theme: ThemeName) {
         if self.appearance.theme != theme {
             self.appearance.theme = theme;
+            self.dirty = true;
+        }
+    }
+
+    /// Updates text rendering effect and marks the card dirty.
+    pub fn set_effect(&mut self, effect: TextEffect) {
+        if self.appearance.effect != effect {
+            self.appearance.effect = effect;
             self.dirty = true;
         }
     }
@@ -680,6 +693,8 @@ impl WaylandApp {
             &metrics,
             self.appearance.theme,
             self.appearance.background,
+            self.appearance.effect,
+            &self.appearance.font_family,
             self.appearance.opacity,
             self.appearance.ghost_opacity,
             effective_scale as f32,
@@ -1373,6 +1388,38 @@ impl PointerHandler for WaylandApp {
                         y,
                     });
                     need_immediate_render = true;
+                }
+                PointerEventKind::Axis { vertical, .. }
+                    if !self.drag.is_dragging() && !self.view.ghost =>
+                {
+                    let dir = if vertical.value120 != 0 {
+                        -f32::from(vertical.value120 as i16) / 120.0
+                    } else if vertical.discrete != 0 {
+                        -(vertical.discrete as f32)
+                    } else if vertical.absolute.abs() > 0.1 {
+                        -(vertical.absolute as f32 / 15.0)
+                    } else {
+                        0.0
+                    };
+                    if dir.abs() > 0.01 {
+                        let next_scale =
+                            (self.appearance.scale + dir * 0.06).clamp(0.75, 1.6);
+                        if (next_scale - self.appearance.scale).abs() > 0.005 {
+                            self.appearance.scale = next_scale;
+                            let (mon_w, mon_h) = self.active_monitor_size();
+                            let new_metrics = self.metrics();
+                            let new_w = new_metrics.logical_width.round().max(1.0) as i32;
+                            let new_h = new_metrics.logical_height.round().max(1.0) as i32;
+                            let (cx, cy) =
+                                self.drag.clamp_to_bounds(mon_w, mon_h, new_w, new_h);
+                            if let Some(surface) = &self.surface {
+                                surface.set_card_position(cx, cy);
+                            }
+                            self.dirty = true;
+                            need_immediate_render = true;
+                            self.events.push(WaylandEvent::ScaleChanged(next_scale));
+                        }
+                    }
                 }
                 _ => {}
             }
